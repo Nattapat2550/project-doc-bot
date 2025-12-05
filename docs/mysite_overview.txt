@@ -1,0 +1,129 @@
+ชื่อโปรเจค: ระบบเว็บล็อกอิน + โปรไฟล์ + แอดมิน (Node.js + Express + PostgreSQL + Static Frontend)
+
+ภาพรวมสั้น ๆ:
+- Backend: Node.js + Express (อยู่ในโฟลเดอร์ backend/)
+- Frontend: HTML + CSS + JavaScript ธรรมดา (อยู่ใน frontend/)
+- Database: PostgreSQL ผ่าน pg Pool (config/db.js)
+- การยืนยันตัวตน: JWT เก็บใน httpOnly cookie + middleware ตรวจ token
+- ฟีเจอร์หลัก:
+  - หน้า landing (public)
+  - สมัครสมาชิก (register)
+  - ล็อกอิน / ล็อกเอาต์
+  - หน้า home / dashboard หลังล็อกอิน
+  - หน้า settings แก้ชื่อเล่น + รูปโปรไฟล์
+  - ระบบ admin จัดการผู้ใช้ (เปลี่ยน role, ลบ user, reset password บางส่วน)
+  - มีหน้า reset password / verify code ผ่านอีเมล (ใช้ utils/gmail.js + generateCode.js)
+- เน้น security: ใช้ helmet, compression, cors, cookie-parser, rateLimit และ security headers อื่น ๆ
+
+โครงสร้างหลักของโปรเจค (แบบย่อ):
+- backend/
+  - server.js              -> main Express app, ตั้งค่า middleware ทั้งหมด และ mount routes
+  - package.json           -> รายชื่อ dependency (express, helmet, cors, pg, jsonwebtoken ฯลฯ)
+  - config/
+      - db.js              -> ตั้งค่า PostgreSQL Pool ผ่าน DATABASE_URL (รองรับ SSL)
+  - middleware/
+      - auth.js            -> ตรวจ JWT ใน cookie, ดึง user จาก token, เช็ค role (admin)
+  - models/
+      - user.js            -> ฟังก์ชันเกี่ยวกับ user เช่น createUser, findUserByEmail, findUserById,
+                              updatePasswordHash, updateProfile, getAllUsers
+  - routes/
+      - auth.js            -> register, login, logout, reset password flows
+      - users.js           -> ดึงข้อมูล user ของตัวเอง (me), update username/profile picture
+      - admin.js           -> เฉพาะ admin: ดึงรายชื่อ users, อัปเดตข้อมูล, ลบผู้ใช้, reset password ฯลฯ
+      - homepage.js        -> endpoint สำหรับข้อมูลหน้า home/dashboard
+      - carousel.js        -> endpoint สำหรับภาพ / item ที่แสดงใน carousel (หน้า home)
+      - download.js        -> endpoint สำหรับดาวน์โหลดไฟล์/static asset ที่ต้องล็อกอินก่อน
+  - utils/
+      - generateCode.js    -> สร้างโค้ดลับ (เช่น รหัส reset password) โดยใช้ crypto ที่ปลอดภัย
+      - gmail.js           -> ใช้ Nodemailer / Gmail API ในการส่งอีเมล เช่น ลิงก์ reset password
+
+- frontend/
+  - index.html             -> หน้า landing public: แนะนำระบบ + ปุ่มไป login / register
+  - login.html             -> ฟอร์มล็อกอิน (อีเมล + รหัสผ่าน)
+  - register.html          -> ฟอร์มสมัครสมาชิก (email, password, confirm)
+  - home.html              -> หน้า dashboard หลังล็อกอิน, ดึงข้อมูลจาก /api/homepage และ /api/users/me
+  - settings.html          -> หน้าแก้ไขโปรไฟล์ (username + avatar), ยิง API ไป /api/users/me (PUT)
+  - admin.html             -> หน้า admin dashboard: ดึง /api/admin/users, สามารถแก้ role/l ลบผู้ใช้ ฯลฯ
+  - reset.html / check.html -> หน้าสำหรับกระบวนการ reset password ผ่านโค้ดที่ส่งไปทางอีเมล
+  - css/style.css          -> ไฟล์ตกแต่งทั้งหมด (navbar, form, ปุ่ม, responsive layout)
+  - js/
+      - main.js            -> ฟังก์ชัน shared เช่น api() wrapper เรียก backend ด้วย fetch รวม cookie
+      - login.js           -> logic of login page, ส่ง POST /api/auth/login
+      - register.js        -> logic of register, ส่ง POST /api/auth/register
+      - reset.js           -> logic ขอ reset password, ส่ง POST /api/auth/request-reset ฯลฯ
+      - check.js           -> logic ตรวจโค้ด reset, ตั้งรหัสใหม่ตามโค้ด
+      - settings.js        -> logic โหลดข้อมูล user ปัจจุบัน + ส่งคำขออัปเดต profile
+      - admin.js           -> logic โหลด / แสดง / ปรับ users ในหน้า admin
+
+รายละเอียด server.js (ภาพรวม):
+- โหลด .env ผ่าน dotenv
+- import express, helmet, compression, cors, cookie-parser, express-rate-limit
+- import routes: auth, users, admin, homepage, carousel, download
+- เปิดใช้งาน:
+  - app.use(express.json()) รองรับ JSON body
+  - app.use(cookieParser()) ใช้ cookie
+  - app.use(cors({ origin: frontend, credentials: true })) ให้ frontend เรียกข้ามโดเมนได้ (with credentials)
+  - app.use(compression()) บีบอัด response
+  - app.use(helmet()) ตั้งค่า security headers พื้นฐาน
+  - rateLimit: จำกัดจำนวน request ต่อ IP ในระยะเวลาหนึ่ง ป้องกัน brute force / flood
+- ใส่ security headers เพิ่มเอง:
+  - Content-Security-Policy จำกัดแหล่งที่โหลดข้อมูลได้
+  - X-Frame-Options = SAMEORIGIN ป้องกัน clickjacking
+  - Strict-Transport-Security / Referrer-Policy ฯลฯ เพื่อความปลอดภัย
+- mount routes ทั้งหมดไว้ใต้ prefix เช่น /api/auth, /api/users, /api/admin, /api/homepage ฯลฯ
+- มี /health endpoint สำหรับเช็คสถานะ, และ error handler กลางไปจนถึง catch-all 404
+
+การยืนยันตัวตน (auth.js + middleware/auth.js):
+- ลงทะเบียน (register):
+  - รับ email, password
+  - เช็คว่ามี user ซ้ำไหม
+  - hash password (เช่น bcrypt) ก่อนเก็บใน PostgreSQL
+  - สร้าง record ใหม่ผ่าน models/user.js
+- ล็อกอิน (login):
+  - ตรวจ email + password
+  - ถ้าถูกต้อง → สร้าง JWT โดยใส่ user.id + role ลงไป
+  - set cookie 'token' แบบ httpOnly, secure=true เมื่อ RUN ใน production, sameSite='None'
+  - ส่งข้อมูล user เบื้องต้นกลับไป (เช่น id, email, role)
+- logout:
+  - เคลียร์ cookie 'token' โดยตั้ง expires เป็นอดีต
+- middleware authenticateJWT:
+  - อ่าน cookie 'token'
+  - verify JWT ด้วย secret
+  - ถ้า valid ใส่ req.user = { id, role, ... } แล้วให้ request ไปต่อ
+  - ถ้าไม่ valid → 401 Unauthorized
+- middleware isAdmin:
+  - ตรวจว่า req.user.role === 'admin'
+  - ถ้าไม่ใช่ → 403 Forbidden
+  - ใช้ใน route admin ทั้งหมด
+
+ฟังก์ชันฝั่ง admin (routes/admin.js):
+- GET /admin/users:
+  - ต้อง login + เป็น admin เท่านั้น
+  - ดึงรายชื่อ users ทั้งหมดจาก DB
+- PUT /admin/users/:id:
+  - ปรับปรุงข้อมูล user (เช่น role, active status)
+- DELETE /admin/users/:id:
+  - ลบผู้ใช้
+- มีการจำกัดขนาดไฟล์ upload ผ่าน multer (เช่น สำหรับรูปโปรไฟล์ หรือไฟล์อื่น ๆ)
+
+ฟังก์ชันฝั่งผู้ใช้ (routes/users.js):
+- GET /users/me:
+  - ดึงข้อมูล user ปัจจุบันจาก token (id, username, email, role, profile_picture_url)
+- PUT /users/me:
+  - ให้ผู้ใช้แก้ username กับ profilePictureUrl ของตัวเองได้
+  - validate ข้อมูล, อัปเดตใน DB, ส่งข้อมูลใหม่กลับ
+
+Frontend interaction (ภาพรวม):
+- ทุกหน้าใช้ JavaScript fetch ไปหา backend ผ่านฟังก์ชัน api() ใน main.js
+  - api(path, options) จะตั้งค่า:
+    - credentials: 'include' เพื่อส่ง cookie token ไปกับทุก request
+    - จัดการ error และ redirect ถ้าเจอ 401/403
+- login/register/reset/settings/admin จะเป็นเพียง layer UI ที่ยิง request เข้า API เหล่านี้
+
+สรุป:
+โปรเจคนี้คือ full-stack web app สำหรับจัดการ user account แบบปลอดภัย ใช้ Node.js + Express + PostgreSQL ที่ backend และ HTML/CSS/JS ธรรมดาที่ frontend โดยเน้น:
+- security middleware ครบ (helmet, rateLimit, cookie httpOnly, JWT)
+- แยก role user/admin ชัดเจน
+- มี flow reset password ผ่านอีเมล
+- มีหน้า admin dashboard สำหรับจัดการ user
+- โครงสร้าง code แบ่งเป็น config, middleware, models, routes, utils ชัดเจน เหมาะกับการเรียนรู้/ต่อยอด
